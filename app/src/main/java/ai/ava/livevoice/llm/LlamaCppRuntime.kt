@@ -1,14 +1,19 @@
 package ai.ava.livevoice.llm
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
 /**
- * Minimal JNI smoke-test for the pinned llama.cpp native runtime.
- *
- * This verifies that the Android APK packages and can load the native library.
- * It does not load a GGUF model or perform inference yet.
+ * JNI bridge to the pinned llama.cpp CPU runtime.
+ * Loading and generation must run off the main thread.
  */
 object LlamaCppRuntime {
     @Volatile
     private var loadError: String? = null
+
+    @Volatile
+    private var loadedModelPath: String? = null
 
     val isAvailable: Boolean
         get() = runCatching {
@@ -27,9 +32,27 @@ object LlamaCppRuntime {
         return nativeVersion()
     }
 
+    suspend fun loadModel(modelFile: File) = withContext(Dispatchers.IO) {
+        require(modelFile.isFile) { "فایل مدل Qwen پیدا نشد." }
+        ensureLoaded()
+        if (loadedModelPath != modelFile.absolutePath) {
+            nativeLoadModel(modelFile.absolutePath)
+            loadedModelPath = modelFile.absolutePath
+        }
+    }
+
+    suspend fun generate(prompt: String, maxTokens: Int = 128): String =
+        withContext(Dispatchers.IO) {
+            require(prompt.isNotBlank()) { "متن ورودی خالی است." }
+            check(loadedModelPath != null) { "ابتدا مدل Qwen را بارگذاری کن." }
+            nativeGenerate(prompt, maxTokens).trim()
+        }
+
     private fun ensureLoaded() {
         System.loadLibrary("ava-llama")
     }
 
     private external fun nativeVersion(): String
+    private external fun nativeLoadModel(modelPath: String)
+    private external fun nativeGenerate(prompt: String, maxTokens: Int): String
 }
