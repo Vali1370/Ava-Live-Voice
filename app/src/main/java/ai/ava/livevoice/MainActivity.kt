@@ -94,6 +94,15 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    override fun onStopped() {
+                        mainHandler.post {
+                            listening = false
+                            if (status == "در حال گوش‌دادن…" || status == "صدایت را شنیدم…") {
+                                status = "شنیدن متوقف شد."
+                            }
+                        }
+                    }
+
                     override fun onError(message: String) {
                         mainHandler.post {
                             listening = false
