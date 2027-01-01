@@ -40,7 +40,7 @@ class ContinuousAudioCapture(
      * recorder cannot be initialized. RECORD_AUDIO permission must be granted.
      */
     fun start(): Boolean = synchronized(lock) {
-        if (running) return false
+        if (running || captureThread?.isAlive == true) return false
 
         val channelConfig = AudioFormat.CHANNEL_IN_MONO
         val encoding = AudioFormat.ENCODING_PCM_16BIT
