@@ -48,6 +48,11 @@ Java_ai_ava_livevoice_llm_LlamaCppRuntime_nativeCancelGeneration(JNIEnv *, jobje
     g_cancel_requested.store(true, std::memory_order_relaxed);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_ai_ava_livevoice_llm_LlamaCppRuntime_nativeResetCancellation(JNIEnv *, jobject) {
+    g_cancel_requested.store(false, std::memory_order_relaxed);
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_ai_ava_livevoice_llm_LlamaCppRuntime_nativeVersion(JNIEnv *env, jobject) {
     const char *version = llama_version();
@@ -86,7 +91,6 @@ Java_ai_ava_livevoice_llm_LlamaCppRuntime_nativeGenerate(JNIEnv *env, jobject, j
     const char *input = env->GetStringUTFChars(user_text, nullptr);
     if (!input) return nullptr;
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_cancel_requested.store(false, std::memory_order_relaxed);
     if (!g_model || !g_context) {
         env->ReleaseStringUTFChars(user_text, input);
         throw_java(env, "ابتدا مدل Qwen را بارگذاری کن.");
