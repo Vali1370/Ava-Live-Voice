@@ -159,7 +159,10 @@ class ContinuousAudioCapture(
             running = false
             segmenter.finish()?.let { listener.onSpeechSegment(it, sampleRate) }
             runCatching { audioRecord.stop() }
-            audioRecord.release()
+            runCatching { echoCanceler?.release() }
+            runCatching { noiseSuppressor?.release() }
+            runCatching { gainControl?.release() }
+            runCatching { audioRecord.release() }
             synchronized(lock) {
                 if (recorder === audioRecord) recorder = null
                 captureThread = null
