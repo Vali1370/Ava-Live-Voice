@@ -26,6 +26,8 @@ import androidx.core.content.ContextCompat
 import ai.ava.livevoice.asr.PersianAsrModelStore
 import ai.ava.livevoice.asr.PersianAsrWorker
 import ai.ava.livevoice.audio.ContinuousAudioCapture
+import ai.ava.livevoice.tts.PersianSpeechSynthesizer
+import ai.ava.livevoice.tts.PersianTtsModelStore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -88,11 +90,17 @@ class MainActivity : ComponentActivity() {
         var listening by remember { mutableStateOf(false) }
         var lastSegmentDurationMs by remember { mutableIntStateOf(0) }
         var lastTranscript by remember { mutableStateOf("") }
+        var ttsReady by remember { mutableStateOf(false) }
+        var ttsDownloading by remember { mutableStateOf(false) }
+        var ttsProgress by remember { mutableFloatStateOf(0f) }
+        var ttsProgressKnown by remember { mutableStateOf(false) }
+        var speaking by remember { mutableStateOf(false) }
         val mainHandler = remember { Handler(Looper.getMainLooper()) }
         val scope = rememberCoroutineScope()
 
         LaunchedEffect(Unit) {
             modelReady = runCatching { isModelReady() }.getOrDefault(false)
+            ttsReady = runCatching { PersianTtsModelStore.isInstalledAndValid(this@MainActivity) }.getOrDefault(false)
             status = if (modelReady) "مدل فارسی آماده است؛ می‌توانی شروع کنی."
                 else "برای تشخیص آفلاین گفتار، ابتدا مدل فارسی را دریافت کن."
             if (modelReady) {
@@ -186,6 +194,16 @@ class MainActivity : ComponentActivity() {
             }
 
             if (modelReady) Text("مدل تشخیص فارسی نصب و بررسی شده است.")
+            if (ttsReady) Text("صدای مردانهٔ فارسی (ژیرو) نصب شده است.")
+            if (ttsDownloading) {
+                if (ttsProgressKnown) {
+                    LinearProgressIndicator(progress = { ttsProgress }, modifier = Modifier.padding(vertical = 8.dp))
+                    Text("دریافت صدای آوا: ${(ttsProgress * 100).toInt()}٪")
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.padding(vertical = 8.dp))
+                    Text("در حال دریافت مدل صدای آوا…")
+                }
+            }
             if (lastSegmentDurationMs > 0) Text("مدت آخرین بخش گفتار: $lastSegmentDurationMs میلی‌ثانیه")
             if (lastTranscript.isNotBlank()) {
                 Text("متن تشخیص‌داده‌شده:", modifier = Modifier.padding(top = 16.dp),
@@ -225,7 +243,56 @@ class MainActivity : ComponentActivity() {
             ) { Text("دریافت مدل گفتار فارسی") }
 
             Button(
-                enabled = modelReady && !listening && !downloading,
+                enabled = !ttsReady && !ttsDownloading && !speaking,
+                onClick = {
+                    scope.launch {
+                        ttsDownloading = true
+                        ttsProgress = 0f
+                        ttsProgressKnown = false
+                        status = "دریافت صدای مردانهٔ فارسی حدود ۶۴ مگابایت آغاز شد؛ اینترنت لازم است."
+                        try {
+                            PersianTtsModelStore.download(this@MainActivity) { _, received, total ->
+                                if (total > 0L) {
+                                    ttsProgressKnown = true
+                                    ttsProgress = (received.toFloat() / total).coerceIn(0f, 1f)
+                                }
+                            }
+                            ttsReady = true
+                            status = "صدای فارسی آماده است؛ دکمهٔ آزمایش صدا را بزن."
+                        } catch (error: Exception) {
+                            status = "دریافت صدای فارسی ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}"
+                        } finally {
+                            ttsDownloading = false
+                        }
+                    }
+                },
+                modifier = Modifier.padding(top = 12.dp)
+            ) { Text("دریافت صدای مردانهٔ فارسی") }
+
+            Button(
+                enabled = ttsReady && !speaking && !listening && !ttsDownloading,
+                onClick = {
+                    scope.launch {
+                        speaking = true
+                        status = "آوا در حال صحبت‌کردن است…"
+                        try {
+                            PersianSpeechSynthesizer.speak(
+                                this@MainActivity,
+                                "سلام! من آوا هستم. حالا می‌توانم با صدای فارسی با تو صحبت کنم."
+                            )
+                            status = "آزمایش صدای آوا با موفقیت تمام شد."
+                        } catch (error: Exception) {
+                            status = "خطای تولید یا پخش صدا: ${error.localizedMessage ?: "خطای ناشناخته"}"
+                        } finally {
+                            speaking = false
+                        }
+                    }
+                },
+                modifier = Modifier.padding(top = 8.dp)
+            ) { Text(if (speaking) "آوا در حال صحبت…" else "آزمایش صدای آوا") }
+
+            Button(
+                enabled = modelReady && !listening && !downloading && !speaking,
                 onClick = {
                     if (hasPermission()) {
                         val started = capture.start()
@@ -238,7 +305,7 @@ class MainActivity : ComponentActivity() {
             ) { Text("شروع شنیدن") }
 
             Button(
-                enabled = listening,
+                enabled = listening && !speaking,
                 onClick = {
                     capture.stop()
                     listening = false
@@ -248,7 +315,7 @@ class MainActivity : ComponentActivity() {
             ) { Text("توقف") }
 
             Text(
-                "این نسخه صدای فارسی را آفلاین به متن تبدیل می‌کند؛ پاسخ هوش مصنوعی و صدای خروجی هنوز در مرحلهٔ بعدی هستند.",
+                "تشخیص گفتار و آزمایش صدای مردانهٔ فارسی به‌صورت آفلاین؛ موتور پاسخ‌گوی هوش مصنوعی در مرحلهٔ بعد اضافه می‌شود.",
                 modifier = Modifier.padding(top = 24.dp),
                 style = MaterialTheme.typography.bodySmall
             )
