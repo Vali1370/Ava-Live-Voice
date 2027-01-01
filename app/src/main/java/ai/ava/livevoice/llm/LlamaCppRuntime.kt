@@ -17,6 +17,7 @@ object LlamaCppRuntime {
     private var loadedModelPath: String? = null
 
     private val cancellationRequested = AtomicBoolean(false)
+    private val cancellationLock = Any()
 
     val isAvailable: Boolean
         get() = runCatching {
@@ -45,10 +46,12 @@ object LlamaCppRuntime {
     }
 
     fun cancelGeneration() {
-        cancellationRequested.set(true)
-        runCatching {
-            ensureLoaded()
-            nativeCancelGeneration()
+        synchronized(cancellationLock) {
+            cancellationRequested.set(true)
+            runCatching {
+                ensureLoaded()
+                nativeCancelGeneration()
+            }
         }
     }
 
@@ -56,9 +59,11 @@ object LlamaCppRuntime {
         withContext(Dispatchers.IO) {
             require(prompt.isNotBlank()) { "متن ورودی خالی است." }
             check(loadedModelPath != null) { "ابتدا مدل Qwen را بارگذاری کن." }
-            check(!cancellationRequested.get()) { "پاسخ آوا توسط کاربر متوقف شد." }
-            cancellationRequested.set(false)
-            nativeResetCancellation()
+            synchronized(cancellationLock) {
+                check(!cancellationRequested.get()) { "پاسخ آوا توسط کاربر متوقف شد." }
+                cancellationRequested.set(false)
+                nativeResetCancellation()
+            }
             try {
                 nativeGenerate(prompt, maxTokens).trim()
             } finally {
