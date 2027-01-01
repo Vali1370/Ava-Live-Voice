@@ -41,7 +41,6 @@ class MainActivity : ComponentActivity() {
                                 this, Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED
                         },
-                        requestPermission = { callback -> permissionCallback = callback },
                         runAudioTest = { onStatus ->
                             lifecycleScope.launch {
                                 val result = withContext(Dispatchers.IO) { recordAndPlay() }
@@ -52,19 +51,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    private var permissionCallback: ((Boolean) -> Unit)? = null
-
-    private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            permissionCallback?.invoke(granted)
-            permissionCallback = null
-        }
-
-    private fun requestMicPermission(callback: (Boolean) -> Unit) {
-        permissionCallback = callback
-        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     private fun recordAndPlay(): String {
@@ -138,7 +124,6 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun AudioDiagnosticScreen(
         hasPermission: () -> Boolean,
-        requestPermission: ((Boolean) -> Unit) -> Unit,
         runAudioTest: ((String) -> Unit) -> Unit
     ) {
         var status by remember { mutableStateOf("برای شروع، آزمایش میکروفون را اجرا کن.") }
