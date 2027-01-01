@@ -1,1 +1,2 @@
-# Ava-Live-Voice
+# Ava Live Voice
+Offline Persian AI Voice Assistant
