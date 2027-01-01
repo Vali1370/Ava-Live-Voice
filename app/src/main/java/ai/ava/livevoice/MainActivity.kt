@@ -154,8 +154,13 @@ class MainActivity : ComponentActivity() {
                     speaking = false
                     llmTesting = false
                     if (resumeListeningAfterReply && hasPermission()) {
-                        kotlinx.coroutines.delay(300)
-                        val restarted = captureController?.start() == true
+                        var restarted = false
+                        repeat(15) {
+                            if (!restarted) {
+                                restarted = captureController?.start() == true
+                                if (!restarted) kotlinx.coroutines.delay(100)
+                            }
+                        }
                         listening = restarted
                         if (restarted) status = "🎙 آوا آماده است؛ ادامه بده، گوش می‌دهم…"
                         else if (status.startsWith("پاسخ آوا")) status = "پاسخ تمام شد؛ برای ادامه دوباره میکروفون را لمس کن."
