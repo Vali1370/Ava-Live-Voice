@@ -129,7 +129,12 @@ class ContinuousAudioCapture(
         runCatching { audioRecord?.stop() }
     }
 
-    private fun captureLoop(\n        audioRecord: AudioRecord,\n        echoCanceler: AcousticEchoCanceler?,\n        noiseSuppressor: NoiseSuppressor?,\n        gainControl: AutomaticGainControl?\n    ) {
+    private fun captureLoop(
+        audioRecord: AudioRecord,
+        echoCanceler: AcousticEchoCanceler?,
+        noiseSuppressor: NoiseSuppressor?,
+        gainControl: AutomaticGainControl?
+    ) {
         val frame = ShortArray(frameSamples)
         val segmenter = PcmSpeechSegmenter(sampleRate, frameSamples)
         try {
