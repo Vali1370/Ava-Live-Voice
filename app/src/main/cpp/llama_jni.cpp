@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <llama.h>
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@ std::mutex g_mutex;
 llama_model * g_model = nullptr;
 llama_context * g_context = nullptr;
 bool g_backend_initialized = false;
+std::atomic<bool> g_cancel_requested{false};
 
 void throw_java(JNIEnv * env, const std::string & message) {
     jclass type = env->FindClass("java/lang/IllegalStateException");
@@ -39,6 +41,11 @@ bool decode_prompt(const std::vector<llama_token> & tokens) {
     llama_batch_free(batch);
     return ok;
 }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_ai_ava_livevoice_llm_LlamaCppRuntime_nativeCancelGeneration(JNIEnv *, jobject) {
+    g_cancel_requested.store(true, std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -79,6 +86,7 @@ Java_ai_ava_livevoice_llm_LlamaCppRuntime_nativeGenerate(JNIEnv *env, jobject, j
     const char *input = env->GetStringUTFChars(user_text, nullptr);
     if (!input) return nullptr;
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_cancel_requested.store(false, std::memory_order_relaxed);
     if (!g_model || !g_context) {
         env->ReleaseStringUTFChars(user_text, input);
         throw_java(env, "ابتدا مدل Qwen را بارگذاری کن.");
@@ -119,6 +127,7 @@ Java_ai_ava_livevoice_llm_LlamaCppRuntime_nativeGenerate(JNIEnv *env, jobject, j
     const int limit = std::max(1, std::min(static_cast<int>(max_tokens), 256));
     llama_pos position = static_cast<llama_pos>(tokens.size());
     for (int step = 0; step < limit; ++step) {
+        if (g_cancel_requested.load(std::memory_order_relaxed)) break;
         const llama_token token = llama_sampler_sample(sampler, g_context, -1);
         llama_sampler_accept(sampler, token);
         if (llama_vocab_is_eog(vocab, token)) break;
@@ -139,5 +148,10 @@ Java_ai_ava_livevoice_llm_LlamaCppRuntime_nativeGenerate(JNIEnv *env, jobject, j
     }
     llama_batch_free(batch);
     llama_sampler_free(sampler);
+    if (g_cancel_requested.load(std::memory_order_relaxed)) {
+        g_cancel_requested.store(false, std::memory_order_relaxed);
+        throw_java(env, "پاسخ آوا توسط کاربر متوقف شد.");
+        return nullptr;
+    }
     return env->NewStringUTF(output.c_str());
 }
