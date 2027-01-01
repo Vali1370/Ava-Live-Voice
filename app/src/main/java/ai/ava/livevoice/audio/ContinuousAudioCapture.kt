@@ -131,7 +131,7 @@ class ContinuousAudioCapture(
             if (running) listener.onError("Microphone capture failed: ${error.message}")
         } finally {
             running = false
-            segmenter.reset()
+            segmenter.finish()?.let { listener.onSpeechSegment(it, sampleRate) }
             runCatching { audioRecord.stop() }
             audioRecord.release()
             synchronized(lock) {
