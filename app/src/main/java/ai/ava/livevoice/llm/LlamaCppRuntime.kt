@@ -3,6 +3,7 @@ package ai.ava.livevoice.llm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * JNI bridge to the pinned llama.cpp CPU runtime.
@@ -14,6 +15,8 @@ object LlamaCppRuntime {
 
     @Volatile
     private var loadedModelPath: String? = null
+
+    private val cancellationRequested = AtomicBoolean(false)
 
     val isAvailable: Boolean
         get() = runCatching {
@@ -42,6 +45,7 @@ object LlamaCppRuntime {
     }
 
     fun cancelGeneration() {
+        cancellationRequested.set(true)
         runCatching {
             ensureLoaded()
             nativeCancelGeneration()
@@ -52,7 +56,14 @@ object LlamaCppRuntime {
         withContext(Dispatchers.IO) {
             require(prompt.isNotBlank()) { "متن ورودی خالی است." }
             check(loadedModelPath != null) { "ابتدا مدل Qwen را بارگذاری کن." }
-            nativeGenerate(prompt, maxTokens).trim()
+            check(!cancellationRequested.get()) { "پاسخ آوا توسط کاربر متوقف شد." }
+            cancellationRequested.set(false)
+            nativeResetCancellation()
+            try {
+                nativeGenerate(prompt, maxTokens).trim()
+            } finally {
+                cancellationRequested.set(false)
+            }
         }
 
     private fun ensureLoaded() {
@@ -63,4 +74,5 @@ object LlamaCppRuntime {
     private external fun nativeLoadModel(modelPath: String)
     private external fun nativeGenerate(prompt: String, maxTokens: Int): String
     private external fun nativeCancelGeneration()
+    private external fun nativeResetCancellation()
 }
