@@ -41,6 +41,13 @@ object LlamaCppRuntime {
         }
     }
 
+    fun cancelGeneration() {
+        runCatching {
+            ensureLoaded()
+            nativeCancelGeneration()
+        }
+    }
+
     suspend fun generate(prompt: String, maxTokens: Int = 128): String =
         withContext(Dispatchers.IO) {
             require(prompt.isNotBlank()) { "متن ورودی خالی است." }
@@ -55,4 +62,5 @@ object LlamaCppRuntime {
     private external fun nativeVersion(): String
     private external fun nativeLoadModel(modelPath: String)
     private external fun nativeGenerate(prompt: String, maxTokens: Int): String
+    private external fun nativeCancelGeneration()
 }
