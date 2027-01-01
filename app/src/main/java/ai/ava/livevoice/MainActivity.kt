@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -153,7 +154,8 @@ class MainActivity : ComponentActivity() {
                 } finally {
                     speaking = false
                     llmTesting = false
-                    if (resumeListeningAfterReply && hasPermission()) {
+                    if (resumeListeningAfterReply && hasPermission() &&
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                         var restarted = false
                         repeat(15) {
                             if (!restarted) {
@@ -458,6 +460,17 @@ class MainActivity : ComponentActivity() {
                     },
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 ) { Text(if (llmTesting) "در حال اجرای مدل…" else "آزمایش اجرای محلی Qwen") }
+
+                if (llmTesting || speaking) {
+                    OutlinedButton(
+                        onClick = {
+                            status = "درخواست توقف پاسخ ارسال شد…"
+                            LlamaCppRuntime.cancelGeneration()
+                            PersianSpeechSynthesizer.stop()
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                    ) { Text("⏹ قطع فوری پاسخ آوا") }
+                }
 
                 if (llmReply.isNotBlank()) {
                     Text(
