@@ -74,4 +74,22 @@ class PcmSpeechSegmenterTest {
         assertArrayEquals(shortArrayOf(3, 3, 3, 3), finalChunk.completedPcm)
         assertTrue(finalChunk.speechEnded)
     }
+
+    @Test
+    fun finishFlushesPartialSpeechWhenCaptureStops() {
+        val segmenter = PcmSpeechSegmenter(
+            sampleRate = 1_000,
+            frameSamples = 4,
+            preRollMillis = 0,
+            maxSegmentMillis = 40,
+            minSegmentMillis = 1
+        )
+        val active = EnergyVad.Result(true, true, false, -20f)
+
+        segmenter.process(shortArrayOf(7, 7, 7, 7), 4, active)
+        val partial = segmenter.finish()
+
+        assertArrayEquals(shortArrayOf(7, 7, 7, 7), partial)
+        assertNull(segmenter.finish())
+    }
 }
