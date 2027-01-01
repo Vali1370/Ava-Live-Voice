@@ -110,13 +110,56 @@ class MainActivity : ComponentActivity() {
         var llmDownloading by remember { mutableStateOf(false) }
         var llmProgress by remember { mutableFloatStateOf(0f) }
         var llmProgressKnown by remember { mutableStateOf(false) }
+        var captureController by remember { mutableStateOf<ContinuousAudioCapture?>(null) }
+        var resumeListeningAfterReply by remember { mutableStateOf(false) }
         var showSettings by remember { mutableStateOf(false) }
         val mainHandler = remember { Handler(Looper.getMainLooper()) }
         val scope = rememberCoroutineScope()
 
         fun onTranscript(text: String) {
             lastTranscript = if (lastTranscript.isBlank()) text else "$lastTranscript\n$text"
-            status = "صدایت به متن تبدیل شد. موتور پاسخ‌گوی هوش مصنوعی هنوز به برنامه متصل نشده است."
+            if (!llmReady) {
+                status = "گفتارت تشخیص داده شد؛ برای دریافت پاسخ، مدل Qwen را از تنظیمات نصب کن."
+                return
+            }
+            scope.launch {
+                resumeListeningAfterReply = listening
+                if (listening) {
+                    status = "گفتارت دریافت شد؛ برای جلوگیری از شنیدن صدای خودش، آوا موقتاً مکث می‌کند…"
+                    listening = false
+                    captureController?.stop()
+                }
+                try {
+                    status = "آوا در حال آماده‌سازی مغز آفلاین است…"
+                    LlamaCppRuntime.loadModel(QwenLlmModelStore.modelFile(this@MainActivity))
+                    llmEngineReady = true
+                    status = "آوا در حال فکرکردن به پاسخ است…"
+                    val answer = LlamaCppRuntime.generate(text, 128)
+                    check(answer.isNotBlank()) { "مدل پاسخی تولید نکرد." }
+                    llmReply = answer
+                    if (ttsReady) {
+                        speaking = true
+                        status = "آوا در حال پاسخ‌دادن است…"
+                        PersianSpeechSynthesizer.speak(this@MainActivity, answer)
+                        status = "پاسخ آوا تمام شد."
+                    } else {
+                        status = "پاسخ متنی آماده شد؛ برای شنیدن صدای آوا، مدل صدای فارسی را نصب کن."
+                    }
+                } catch (error: Exception) {
+                    llmEngineReady = false
+                    status = "ساخت پاسخ آوا ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}"
+                } finally {
+                    speaking = false
+                    if (resumeListeningAfterReply && hasPermission()) {
+                        kotlinx.coroutines.delay(300)
+                        val restarted = captureController?.start() == true
+                        listening = restarted
+                        if (restarted) status = "🎙 آوا آماده است؛ ادامه بده، گوش می‌دهم…"
+                        else if (status.startsWith("پاسخ آوا")) status = "پاسخ تمام شد؛ برای ادامه دوباره میکروفون را لمس کن."
+                    }
+                    resumeListeningAfterReply = false
+                }
+            }
         }
 
         LaunchedEffect(Unit) {
@@ -168,7 +211,11 @@ class MainActivity : ComponentActivity() {
 
         DisposableEffect(capture) {
             registerCapture(capture)
-            onDispose { capture.stop() }
+            captureController = capture
+            onDispose {
+                captureController = null
+                capture.stop()
+            }
         }
 
         val permissionLauncher = rememberLauncherForActivityResult(
@@ -450,6 +497,19 @@ class MainActivity : ComponentActivity() {
                     )
                     Text(
                         lastTranscript,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                if (llmReply.isNotBlank()) {
+                    Text(
+                        "پاسخ آوا",
+                        modifier = Modifier.padding(top = 20.dp),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        llmReply,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         textAlign = TextAlign.Center
                     )
