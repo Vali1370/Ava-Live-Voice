@@ -37,6 +37,7 @@ import ai.ava.livevoice.audio.ContinuousAudioCapture
 import ai.ava.livevoice.tts.PersianSpeechSynthesizer
 import ai.ava.livevoice.tts.PersianTtsModelStore
 import ai.ava.livevoice.llm.QwenLlmModelStore
+import ai.ava.livevoice.llm.LlamaCppRuntime
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -103,6 +104,9 @@ class MainActivity : ComponentActivity() {
         var ttsProgressKnown by remember { mutableStateOf(false) }
         var speaking by remember { mutableStateOf(false) }
         var llmReady by remember { mutableStateOf(false) }
+        var llmEngineReady by remember { mutableStateOf(false) }
+        var llmTesting by remember { mutableStateOf(false) }
+        var llmReply by remember { mutableStateOf("") }
         var llmDownloading by remember { mutableStateOf(false) }
         var llmProgress by remember { mutableFloatStateOf(0f) }
         var llmProgressKnown by remember { mutableStateOf(false) }
@@ -353,7 +357,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 llmReady = true
-                                status = "مدل Qwen3 نصب شد؛ اتصال موتور استنتاج در مرحلهٔ بعد انجام می‌شود."
+                                status = "مدل Qwen3 نصب شد؛ حالا می‌توانی اجرای محلی را آزمایش کنی."
                             } catch (error: Exception) {
                                 status = "دریافت مدل هوش مصنوعی ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}"
                             } finally {
@@ -364,9 +368,58 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
                 ) { Text(if (llmReady) "مدل هوش مصنوعی نصب شده" else "دریافت مغز آفلاین Qwen3") }
 
+                OutlinedButton(
+                    enabled = llmReady && !llmTesting && !llmDownloading && !listening && !speaking,
+                    onClick = {
+                        scope.launch {
+                            llmTesting = true
+                            llmReply = ""
+                            status = "در حال بارگذاری Qwen روی پردازندهٔ گوشی…"
+                            try {
+                                LlamaCppRuntime.loadModel(QwenLlmModelStore.modelFile(this@MainActivity))
+                                llmEngineReady = true
+                                status = "مدل بارگذاری شد؛ آوا در حال ساخت پاسخ آزمایشی است…"
+                                val answer = LlamaCppRuntime.generate(
+                                    "سلام آوا! خودت را کوتاه معرفی کن و بگو چه کارهایی می‌توانی انجام بدهی.",
+                                    112
+                                )
+                                llmReply = answer
+                                if (ttsReady && answer.isNotBlank()) {
+                                    status = "پاسخ ساخته شد؛ آوا در حال صحبت است…"
+                                    speaking = true
+                                    PersianSpeechSynthesizer.speak(this@MainActivity, answer)
+                                    status = "آزمایش استنتاج محلی و صدای آوا انجام شد."
+                                } else {
+                                    status = "آزمایش استنتاج محلی موفق بود؛ برای شنیدن پاسخ، صدای فارسی را نصب کن."
+                                }
+                            } catch (error: Exception) {
+                                llmEngineReady = false
+                                status = "اجرای محلی Qwen ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}"
+                            } finally {
+                                speaking = false
+                                llmTesting = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) { Text(if (llmTesting) "در حال اجرای مدل…" else "آزمایش اجرای محلی Qwen") }
+
+                if (llmReply.isNotBlank()) {
+                    Text(
+                        "پاسخ آزمایشی آوا",
+                        modifier = Modifier.padding(top = 12.dp),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        llmReply,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        textAlign = TextAlign.Start
+                    )
+                }
+
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
-                    "مدل Qwen فعلاً فقط دریافت و اعتبارسنجی می‌شود؛ موتور اجرای محلی و اتصال پاسخ به صدای آوا در مرحلهٔ بعد اضافه می‌شود.",
+                    "موتور llama.cpp اکنون داخل APK است. با نصب مدل، اجرای آزمایشی محلی Qwen را از همین بخش انجام بده.",
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center
                 )
