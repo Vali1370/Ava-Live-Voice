@@ -3,6 +3,9 @@ package ai.ava.livevoice.audio
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 
 /**
  * Continuously captures 16 kHz, mono, PCM16 microphone audio and forwards
@@ -58,7 +61,7 @@ class ContinuousAudioCapture(
         val bufferBytes = maxOf(minBufferBytes, frameSamples * 2 * 4)
         val audioRecord = try {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 sampleRate,
                 channelConfig,
                 encoding,
@@ -78,10 +81,26 @@ class ContinuousAudioCapture(
             return false
         }
 
+        val echoCanceler = if (AcousticEchoCanceler.isAvailable()) {
+            runCatching { AcousticEchoCanceler.create(audioRecord.audioSessionId)?.apply { enabled = true } }
+                .getOrNull()
+        } else null
+        val noiseSuppressor = if (NoiseSuppressor.isAvailable()) {
+            runCatching { NoiseSuppressor.create(audioRecord.audioSessionId)?.apply { enabled = true } }
+                .getOrNull()
+        } else null
+        val gainControl = if (AutomaticGainControl.isAvailable()) {
+            runCatching { AutomaticGainControl.create(audioRecord.audioSessionId)?.apply { enabled = true } }
+                .getOrNull()
+        } else null
+
         try {
             vad.reset()
             audioRecord.startRecording()
         } catch (error: Exception) {
+            runCatching { echoCanceler?.release() }
+            runCatching { noiseSuppressor?.release() }
+            runCatching { gainControl?.release() }
             runCatching { audioRecord.release() }
             listener.onError("Could not start microphone: ${error.message}")
             return false
@@ -89,7 +108,9 @@ class ContinuousAudioCapture(
 
         recorder = audioRecord
         running = true
-        captureThread = Thread({ captureLoop(audioRecord) }, "AvaAudioCapture").also {
+        captureThread = Thread({
+            captureLoop(audioRecord, echoCanceler, noiseSuppressor, gainControl)
+        }, "AvaAudioCapture").also {
             it.start()
         }
         true
@@ -108,7 +129,7 @@ class ContinuousAudioCapture(
         runCatching { audioRecord?.stop() }
     }
 
-    private fun captureLoop(audioRecord: AudioRecord) {
+    private fun captureLoop(\n        audioRecord: AudioRecord,\n        echoCanceler: AcousticEchoCanceler?,\n        noiseSuppressor: NoiseSuppressor?,\n        gainControl: AutomaticGainControl?\n    ) {
         val frame = ShortArray(frameSamples)
         val segmenter = PcmSpeechSegmenter(sampleRate, frameSamples)
         try {
