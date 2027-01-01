@@ -81,6 +81,15 @@ class PcmSpeechSegmenter(
         return Result(started, ended, completed)
     }
 
+    /** Flushes a partial utterance when capture is stopped manually. */
+    fun finish(): ShortArray? {
+        val completed = if (active) takeSegment() else null
+        active = false
+        preRoll.clear()
+        segmentSize = 0
+        return completed
+    }
+
     fun reset() {
         active = false
         segmentSize = 0
