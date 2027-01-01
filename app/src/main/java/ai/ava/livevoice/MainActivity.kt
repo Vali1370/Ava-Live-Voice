@@ -149,8 +149,13 @@ class MainActivity : ComponentActivity() {
                         status = "پاسخ متنی آماده شد؛ برای شنیدن صدای آوا، مدل صدای فارسی را نصب کن."
                     }
                 } catch (error: Exception) {
-                    llmEngineReady = false
-                    status = "ساخت پاسخ آوا ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}"
+                    val wasCancelled = error.localizedMessage?.contains("توسط کاربر متوقف شد") == true
+                    if (wasCancelled) {
+                        status = "پاسخ آوا متوقف شد."
+                    } else {
+                        llmEngineReady = false
+                        status = "ساخت پاسخ آوا ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}"
+                    }
                 } finally {
                     speaking = false
                     llmTesting = false
