@@ -21,6 +21,7 @@ class ContinuousAudioCapture(
         fun onSpeechStarted() {}
         fun onSpeechFrame(pcm16: ShortArray, sampleCount: Int) {}
         fun onSpeechEnded() {}
+        fun onStopped() {}
         fun onError(message: String) {}
     }
 
@@ -134,6 +135,7 @@ class ContinuousAudioCapture(
                 if (recorder === audioRecord) recorder = null
                 captureThread = null
             }
+            listener.onStopped()
         }
     }
 }
