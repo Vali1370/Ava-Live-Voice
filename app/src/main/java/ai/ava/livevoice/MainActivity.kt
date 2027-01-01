@@ -345,10 +345,8 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     FloatingActionButton(
                         onClick = {
@@ -375,7 +373,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Button(
                         onClick = { showSettings = true },
-                        modifier = Modifier.padding(start = 22.dp).size(width = 64.dp, height = 52.dp)
+                        modifier = Modifier.padding(top = 10.dp).size(width = 64.dp, height = 48.dp)
                     ) { Text("☰", fontSize = 25.sp) }
                 }
                 Text(
