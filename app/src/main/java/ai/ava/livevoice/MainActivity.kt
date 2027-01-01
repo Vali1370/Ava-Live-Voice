@@ -111,8 +111,7 @@ class MainActivity : ComponentActivity() {
         var llmDownloading by remember { mutableStateOf(false) }
         var llmProgress by remember { mutableFloatStateOf(0f) }
         var llmProgressKnown by remember { mutableStateOf(false) }
-        var captureController by remember { mutableStateOf<ContinuousAudioCapture?>(null) }
-        var resumeListeningAfterReply by remember { mutableStateOf(false) }
+        var pendingTranscript by remember { mutableStateOf("") }
         var showSettings by remember { mutableStateOf(false) }
         val mainHandler = remember { Handler(Looper.getMainLooper()) }
         val scope = rememberCoroutineScope()
@@ -123,15 +122,14 @@ class MainActivity : ComponentActivity() {
                 status = "گفتارت تشخیص داده شد؛ برای دریافت پاسخ، مدل Qwen را از تنظیمات نصب کن."
                 return
             }
-            if (llmTesting) return
+            if (llmTesting) {
+                // Keep the newest recognized utterance while the previous reply is being cancelled.
+                pendingTranscript = text
+                status = "گفتارت دریافت شد؛ آوا پاسخ قبلی را قطع می‌کند…"
+                return
+            }
             scope.launch {
                 llmTesting = true
-                resumeListeningAfterReply = listening
-                if (listening) {
-                    status = "گفتارت دریافت شد؛ برای جلوگیری از شنیدن صدای خودش، آوا موقتاً مکث می‌کند…"
-                    listening = false
-                    captureController?.stop()
-                }
                 try {
                     status = "آوا در حال آماده‌سازی مغز آفلاین است…"
                     LlamaCppRuntime.loadModel(QwenLlmModelStore.modelFile(this@MainActivity))
@@ -151,7 +149,7 @@ class MainActivity : ComponentActivity() {
                 } catch (error: Exception) {
                     val wasCancelled = error.localizedMessage?.contains("توسط کاربر متوقف شد") == true
                     if (wasCancelled) {
-                        status = "پاسخ آوا متوقف شد."
+                        status = "پاسخ آوا متوقف شد؛ گفتار جدید در صف بررسی است."
                     } else {
                         llmEngineReady = false
                         status = "ساخت پاسخ آوا ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}"
@@ -159,20 +157,9 @@ class MainActivity : ComponentActivity() {
                 } finally {
                     speaking = false
                     llmTesting = false
-                    if (resumeListeningAfterReply && hasPermission() &&
-                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                        var restarted = false
-                        repeat(15) {
-                            if (!restarted) {
-                                restarted = captureController?.start() == true
-                                if (!restarted) kotlinx.coroutines.delay(100)
-                            }
-                        }
-                        listening = restarted
-                        if (restarted) status = "🎙 آوا آماده است؛ ادامه بده، گوش می‌دهم…"
-                        else if (status.startsWith("پاسخ آوا")) status = "پاسخ تمام شد؛ برای ادامه دوباره میکروفون را لمس کن."
-                    }
-                    resumeListeningAfterReply = false
+                    val nextUtterance = pendingTranscript
+                    pendingTranscript = ""
+                    if (nextUtterance.isNotBlank()) onTranscript(nextUtterance)
                 }
             }
         }
@@ -194,7 +181,15 @@ class MainActivity : ComponentActivity() {
             ContinuousAudioCapture(
                 listener = object : ContinuousAudioCapture.Listener {
                     override fun onSpeechStarted() {
-                        mainHandler.post { status = "🎙 دارم گوش می‌دهم؛ صحبت کن…" }
+                        mainHandler.post {
+                            if (llmTesting || speaking) {
+                                status = "صدای تو تشخیص داده شد؛ آوا پاسخ خودش را قطع می‌کند…"
+                                LlamaCppRuntime.cancelGeneration()
+                                PersianSpeechSynthesizer.stop()
+                            } else {
+                                status = "🎙 دارم گوش می‌دهم؛ صحبت کن…"
+                            }
+                        }
                     }
                     override fun onSpeechSegment(pcm16: ShortArray, sampleRate: Int) {
                         val accepted = submitSpeech(pcm16)
@@ -226,11 +221,7 @@ class MainActivity : ComponentActivity() {
 
         DisposableEffect(capture) {
             registerCapture(capture)
-            captureController = capture
-            onDispose {
-                captureController = null
-                capture.stop()
-            }
+            onDispose { capture.stop() }
         }
 
         val permissionLauncher = rememberLauncherForActivityResult(
@@ -539,6 +530,16 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         textAlign = TextAlign.Center
                     )
+                }
+                if (llmTesting || speaking) {
+                    OutlinedButton(
+                        onClick = {
+                            status = "درخواست توقف پاسخ ارسال شد…"
+                            LlamaCppRuntime.cancelGeneration()
+                            PersianSpeechSynthesizer.stop()
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                    ) { Text("⏹ قطع فوری پاسخ آوا") }
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 Column(
