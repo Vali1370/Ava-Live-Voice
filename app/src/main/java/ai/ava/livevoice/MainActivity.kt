@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import ai.ava.livevoice.audio.ContinuousAudioCapture
-import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity() {
     private var activeCapture: ContinuousAudioCapture? = null
@@ -66,31 +65,33 @@ class MainActivity : ComponentActivity() {
     ) {
         var status by remember { mutableStateOf("آمادهٔ شروع شنیدن") }
         var listening by remember { mutableStateOf(false) }
-        var detectedFrames by remember { mutableIntStateOf(0) }
+        var lastSegmentDurationMs by remember { mutableIntStateOf(0) }
         val mainHandler = remember { Handler(Looper.getMainLooper()) }
-        val frameCounter = remember { AtomicLong(0L) }
 
         val capture = remember {
             ContinuousAudioCapture(
                 listener = object : ContinuousAudioCapture.Listener {
                     override fun onSpeechStarted() {
                         mainHandler.post {
-                            detectedFrames = 0
-                            frameCounter.set(0L)
+                            lastSegmentDurationMs = 0
                             status = "صدایت را شنیدم…"
                         }
                     }
 
-                    override fun onSpeechFrame(pcm16: ShortArray, sampleCount: Int) {
-                        // Count frames without flooding the UI thread. The audio
-                        // frames will be routed to the ASR queue in the next stage.
-                        frameCounter.incrementAndGet()
+                    override fun onSpeechSegment(pcm16: ShortArray, sampleRate: Int) {
+                        // The completed PCM chunk is ready for the ASR queue.
+                        // Recognition is intentionally not invoked until the
+                        // offline model/runtime is selected and integrated.
+                        val durationMs = pcm16.size * 1000 / sampleRate
+                        mainHandler.post {
+                            lastSegmentDurationMs = durationMs
+                            status = "بخش گفتار آمادهٔ ارسال به موتور تشخیص متن است."
+                        }
                     }
 
                     override fun onSpeechEnded() {
                         mainHandler.post {
-                            detectedFrames = frameCounter.get().toInt()
-                            status = "پایان گفتار تشخیص داده شد؛ آمادهٔ پردازش صوت"
+                            status = "پایان گفتار تشخیص داده شد؛ بخش صوتی آماده است."
                         }
                     }
 
@@ -148,8 +149,8 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.padding(top = 28.dp, bottom = 12.dp),
                 style = MaterialTheme.typography.titleMedium
             )
-            if (detectedFrames > 0) {
-                Text("فریم‌های گفتاری تشخیص‌داده‌شده: $detectedFrames")
+            if (lastSegmentDurationMs > 0) {
+                Text("مدت آخرین بخش گفتار: $lastSegmentDurationMs میلی‌ثانیه")
             }
 
             Button(
