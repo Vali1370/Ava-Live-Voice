@@ -122,7 +122,9 @@ class MainActivity : ComponentActivity() {
                 status = "گفتارت تشخیص داده شد؛ برای دریافت پاسخ، مدل Qwen را از تنظیمات نصب کن."
                 return
             }
+            if (llmTesting) return
             scope.launch {
+                llmTesting = true
                 resumeListeningAfterReply = listening
                 if (listening) {
                     status = "گفتارت دریافت شد؛ برای جلوگیری از شنیدن صدای خودش، آوا موقتاً مکث می‌کند…"
@@ -150,6 +152,7 @@ class MainActivity : ComponentActivity() {
                     status = "ساخت پاسخ آوا ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}"
                 } finally {
                     speaking = false
+                    llmTesting = false
                     if (resumeListeningAfterReply && hasPermission()) {
                         kotlinx.coroutines.delay(300)
                         val restarted = captureController?.start() == true
@@ -524,7 +527,7 @@ class MainActivity : ComponentActivity() {
                                 capture.stop()
                                 listening = false
                                 status = "شنیدن متوقف شد."
-                            } else if (modelReady && !downloading && !speaking) {
+                            } else if (modelReady && !downloading && !llmDownloading && !llmTesting && !speaking) {
                                 if (hasPermission()) {
                                     val started = capture.start()
                                     listening = started
