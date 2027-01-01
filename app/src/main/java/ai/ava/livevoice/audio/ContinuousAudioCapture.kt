@@ -19,7 +19,7 @@ class ContinuousAudioCapture(
 ) {
     interface Listener {
         fun onSpeechStarted() {}
-        fun onSpeechFrame(pcm16: ShortArray, sampleCount: Int) {}
+        fun onSpeechSegment(pcm16: ShortArray, sampleRate: Int) {}
         fun onSpeechEnded() {}
         fun onStopped() {}
         fun onError(message: String) {}
@@ -110,6 +110,7 @@ class ContinuousAudioCapture(
 
     private fun captureLoop(audioRecord: AudioRecord) {
         val frame = ShortArray(frameSamples)
+        val segmenter = PcmSpeechSegmenter(sampleRate, frameSamples)
         try {
             while (running) {
                 val count = audioRecord.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
@@ -120,15 +121,17 @@ class ContinuousAudioCapture(
                 }
                 if (count == 0) continue
 
-                val result = vad.process(frame, 0, count)
-                if (result.speechStarted) listener.onSpeechStarted()
-                if (result.isSpeech) listener.onSpeechFrame(frame.copyOf(count), count)
-                if (result.speechEnded) listener.onSpeechEnded()
+                val vadResult = vad.process(frame, 0, count)
+                val segmentResult = segmenter.process(frame, count, vadResult)
+                if (segmentResult.speechStarted) listener.onSpeechStarted()
+                segmentResult.completedPcm?.let { listener.onSpeechSegment(it, sampleRate) }
+                if (segmentResult.speechEnded) listener.onSpeechEnded()
             }
         } catch (error: Exception) {
             if (running) listener.onError("Microphone capture failed: ${error.message}")
         } finally {
             running = false
+            segmenter.reset()
             runCatching { audioRecord.stop() }
             audioRecord.release()
             synchronized(lock) {
