@@ -36,6 +36,7 @@ import ai.ava.livevoice.asr.PersianAsrWorker
 import ai.ava.livevoice.audio.ContinuousAudioCapture
 import ai.ava.livevoice.tts.PersianSpeechSynthesizer
 import ai.ava.livevoice.tts.PersianTtsModelStore
+import ai.ava.livevoice.llm.QwenLlmModelStore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -101,6 +102,10 @@ class MainActivity : ComponentActivity() {
         var ttsProgress by remember { mutableFloatStateOf(0f) }
         var ttsProgressKnown by remember { mutableStateOf(false) }
         var speaking by remember { mutableStateOf(false) }
+        var llmReady by remember { mutableStateOf(false) }
+        var llmDownloading by remember { mutableStateOf(false) }
+        var llmProgress by remember { mutableFloatStateOf(0f) }
+        var llmProgressKnown by remember { mutableStateOf(false) }
         var showSettings by remember { mutableStateOf(false) }
         val mainHandler = remember { Handler(Looper.getMainLooper()) }
         val scope = rememberCoroutineScope()
@@ -114,6 +119,9 @@ class MainActivity : ComponentActivity() {
             modelReady = runCatching { isModelReady() }.getOrDefault(false)
             ttsReady = runCatching {
                 PersianTtsModelStore.isInstalledAndValid(this@MainActivity)
+            }.getOrDefault(false)
+            llmReady = runCatching {
+                QwenLlmModelStore.isInstalledAndValid(this@MainActivity)
             }.getOrDefault(false)
             status = if (modelReady) "آوا آمادهٔ شنیدن است." else
                 "برای شروع گفتگو، مدل گفتار فارسی را از تنظیمات دریافت کن."
@@ -306,9 +314,59 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
                 ) { Text(if (speaking) "در حال پخش…" else "آزمایش صدای آوا") }
 
+                Text(
+                    "مغز هوش مصنوعی آفلاین",
+                    modifier = Modifier.padding(top = 22.dp),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    if (llmReady) "مدل Qwen3 1.7B نصب شده است."
+                    else "مدل Qwen3 1.7B حدود ۱٫۲۸ گیگابایت است؛ برای دریافت، اینترنت و فضای خالی کافی لازم است.",
+                    modifier = Modifier.padding(vertical = 6.dp),
+                    textAlign = TextAlign.Center
+                )
+                if (llmDownloading) {
+                    if (llmProgressKnown) {
+                        LinearProgressIndicator(
+                            progress = { llmProgress },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        )
+                        Text("دریافت مغز آوا: ${(llmProgress * 100).toInt()}٪")
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("در حال آماده‌سازی دریافت مدل بزرگ…")
+                    }
+                }
+                Button(
+                    enabled = !llmReady && !llmDownloading,
+                    onClick = {
+                        scope.launch {
+                            llmDownloading = true
+                            llmProgress = 0f
+                            llmProgressKnown = false
+                            status = "دریافت مدل هوش مصنوعی آفلاین آغاز شد؛ ممکن است زمان‌بر باشد."
+                            try {
+                                QwenLlmModelStore.download(this@MainActivity) { received, total ->
+                                    if (total > 0L) {
+                                        llmProgressKnown = true
+                                        llmProgress = (received.toFloat() / total).coerceIn(0f, 1f)
+                                    }
+                                }
+                                llmReady = true
+                                status = "مدل Qwen3 نصب شد؛ اتصال موتور استنتاج در مرحلهٔ بعد انجام می‌شود."
+                            } catch (error: Exception) {
+                                status = "دریافت مدل هوش مصنوعی ناموفق بود: ${error.localizedMessage ?: "خطای ناشناخته"}"
+                            } finally {
+                                llmDownloading = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                ) { Text(if (llmReady) "مدل هوش مصنوعی نصب شده" else "دریافت مغز آفلاین Qwen3") }
+
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
-                    "گزینه‌های انتخاب صدای زنانه و موتور پاسخ‌گوی هوش مصنوعی در به‌روزرسانی‌های بعدی اضافه می‌شوند.",
+                    "مدل Qwen فعلاً فقط دریافت و اعتبارسنجی می‌شود؛ موتور اجرای محلی و اتصال پاسخ به صدای آوا در مرحلهٔ بعد اضافه می‌شود.",
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center
                 )
