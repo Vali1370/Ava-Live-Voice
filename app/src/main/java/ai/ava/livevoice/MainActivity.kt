@@ -2,11 +2,9 @@ package ai.ava.livevoice
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.AudioTrack
-import android.media.MediaRecorder
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -24,118 +22,105 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import ai.ava.livevoice.audio.ContinuousAudioCapture
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity() {
+    private var activeCapture: ContinuousAudioCapture? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    AudioDiagnosticScreen(
+                    LiveVoiceScreen(
                         hasPermission = {
                             ContextCompat.checkSelfPermission(
-                                this, Manifest.permission.RECORD_AUDIO
+                                this,
+                                Manifest.permission.RECORD_AUDIO
                             ) == PackageManager.PERMISSION_GRANTED
                         },
-                        runAudioTest = { onStatus ->
-                            lifecycleScope.launch {
-                                val result = withContext(Dispatchers.IO) { recordAndPlay() }
-                                onStatus(result)
-                            }
-                        }
+                        registerCapture = { capture -> activeCapture = capture }
                     )
                 }
             }
         }
     }
 
-    private fun recordAndPlay(): String {
-        val sampleRate = 16_000
-        val channelIn = AudioFormat.CHANNEL_IN_MONO
-        val encoding = AudioFormat.ENCODING_PCM_16BIT
-        val minIn = AudioRecord.getMinBufferSize(sampleRate, channelIn, encoding)
-        if (minIn <= 0) return "خطا در آماده‌سازی میکروفون: $minIn"
+    override fun onStop() {
+        // Never leave the microphone running when the app is no longer visible.
+        activeCapture?.stop()
+        super.onStop()
+    }
 
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            sampleRate,
-            channelIn,
-            encoding,
-            maxOf(minIn, sampleRate * 2)
-        )
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            return "میکروفون راه‌اندازی نشد."
-        }
-
-        val pcm = ShortArray(sampleRate * 2)
-        return try {
-            recorder.startRecording()
-            var offset = 0
-            while (offset < pcm.size) {
-                val read = recorder.read(pcm, offset, pcm.size - offset)
-                if (read < 0) return "خطای ضبط صدا: $read"
-                offset += read
-            }
-            recorder.stop()
-
-            val minOut = AudioTrack.getMinBufferSize(
-                sampleRate, AudioFormat.CHANNEL_OUT_MONO, encoding
-            )
-            if (minOut <= 0) return "خطا در آماده‌سازی خروجی صدا: $minOut"
-
-            val player = AudioTrack.Builder()
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(sampleRate)
-                        .setEncoding(encoding)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(maxOf(minOut, pcm.size * 2))
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
-            try {
-                player.play()
-                var written = 0
-                while (written < pcm.size) {
-                    val count = player.write(pcm, written, pcm.size - written)
-                    if (count <= 0) return "خطای پخش صدا: $count"
-                    written += count
-                }
-                "آزمایش میکروفون و پخش صدا با موفقیت تمام شد."
-            } finally {
-                runCatching { player.stop() }
-                player.release()
-            }
-        } catch (error: Exception) {
-            "خطای صوتی: ${error.message ?: error.javaClass.simpleName}"
-        } finally {
-            runCatching { recorder.stop() }
-            recorder.release()
-        }
+    override fun onDestroy() {
+        activeCapture?.stop()
+        activeCapture = null
+        super.onDestroy()
     }
 
     @Composable
-    private fun AudioDiagnosticScreen(
+    private fun LiveVoiceScreen(
         hasPermission: () -> Boolean,
-        runAudioTest: ((String) -> Unit) -> Unit
+        registerCapture: (ContinuousAudioCapture) -> Unit
     ) {
-        var status by remember { mutableStateOf("برای شروع، آزمایش میکروفون را اجرا کن.") }
-        var busy by remember { mutableStateOf(false) }
-        val permission = rememberLauncherForActivityResult(
+        var status by remember { mutableStateOf("آمادهٔ شروع شنیدن") }
+        var listening by remember { mutableStateOf(false) }
+        var detectedFrames by remember { mutableIntStateOf(0) }
+        val mainHandler = remember { Handler(Looper.getMainLooper()) }
+        val frameCounter = remember { AtomicLong(0L) }
+
+        val capture = remember {
+            ContinuousAudioCapture(
+                listener = object : ContinuousAudioCapture.Listener {
+                    override fun onSpeechStarted() {
+                        mainHandler.post {
+                            detectedFrames = 0
+                            frameCounter.set(0L)
+                            status = "صدایت را شنیدم…"
+                        }
+                    }
+
+                    override fun onSpeechFrame(pcm16: ShortArray, sampleCount: Int) {
+                        // Count frames without flooding the UI thread. The audio
+                        // frames will be routed to the ASR queue in the next stage.
+                        frameCounter.incrementAndGet()
+                    }
+
+                    override fun onSpeechEnded() {
+                        mainHandler.post {
+                            detectedFrames = frameCounter.get().toInt()
+                            status = "پایان گفتار تشخیص داده شد؛ آمادهٔ پردازش صوت"
+                        }
+                    }
+
+                    override fun onError(message: String) {
+                        mainHandler.post {
+                            listening = false
+                            status = "خطای میکروفون: $message"
+                        }
+                    }
+                }
+            )
+        }
+
+        DisposableEffect(capture) {
+            registerCapture(capture)
+            onDispose {
+                capture.stop()
+            }
+        }
+
+        val permissionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
             if (granted) {
-                busy = true
-                runAudioTest { result -> status = result; busy = false }
+                val started = capture.start()
+                listening = started
+                status = if (started) "در حال گوش‌دادن…" else
+                    "ضبط شروع نشد؛ کمی صبر کن و دوباره تلاش کن."
             } else {
-                status = "مجوز میکروفون داده نشد."
+                status = "برای استفاده از چت صوتی، مجوز میکروفون لازم است."
             }
         }
 
@@ -145,24 +130,51 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.Center
         ) {
             Text("آوا · چت صوتی زنده", style = MaterialTheme.typography.headlineMedium)
-            Text("نمونهٔ اولیهٔ موتور صوتی آفلاین", modifier = Modifier.padding(top = 8.dp))
-            Text(status, modifier = Modifier.padding(vertical = 24.dp))
+            Text(
+                "نمونهٔ اولیهٔ شنود پیوسته و تشخیص فعالیت گفتار",
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            Text(
+                status,
+                modifier = Modifier.padding(top = 28.dp, bottom = 12.dp),
+                style = MaterialTheme.typography.titleMedium
+            )
+            if (detectedFrames > 0) {
+                Text("فریم‌های گفتاری تشخیص‌داده‌شده: $detectedFrames")
+            }
+
             Button(
-                enabled = !busy,
+                enabled = !listening,
                 onClick = {
                     if (hasPermission()) {
-                        busy = true
-                        runAudioTest { result -> status = result; busy = false }
+                        val started = capture.start()
+                        listening = started
+                        status = if (started) "در حال گوش‌دادن…" else
+                            "ضبط شروع نشد؛ اگر تازه متوقفش کردی کمی صبر کن."
                     } else {
-                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
-                }
+                },
+                modifier = Modifier.padding(top = 20.dp)
             ) {
-                Text(if (busy) "در حال آزمایش..." else "آزمایش میکروفون و پخش صدا")
+                Text("شروع شنیدن")
             }
+
+            Button(
+                enabled = listening,
+                onClick = {
+                    capture.stop()
+                    listening = false
+                    status = "شنیدن متوقف شد."
+                },
+                modifier = Modifier.padding(top = 8.dp)
+            ) {
+                Text("توقف")
+            }
+
             Text(
-                "این مرحله فقط مسیر ضبط و پخش اندروید را بررسی می‌کند؛ مدل‌های هوش مصنوعی در مراحل بعد اضافه می‌شوند.",
-                modifier = Modifier.padding(top = 20.dp),
+                "در این نسخه گفتار تشخیص داده می‌شود؛ تبدیل گفتار به متن و پاسخ هوش مصنوعی هنوز متصل نشده‌اند.",
+                modifier = Modifier.padding(top = 28.dp),
                 style = MaterialTheme.typography.bodySmall
             )
         }
